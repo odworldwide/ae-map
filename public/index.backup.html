@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link href="data:image/svg+xml,&lt;svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22&gt;&lt;text y=%22.9em%22 font-size=%2290%22&gt;🌎&lt;/text&gt;&lt;/svg&gt;" rel="icon">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <!-- <meta content="upgrade-insecure-requests" http-equiv="Content-Security-Policy"> -->
+  <meta charset="utf-8">
+  <title>ae v0.4</title>
+  <!-- Styles -->
+  <link href="assets/css/styles.css" rel="stylesheet">
+  <!-- Libraries -->
+  <!-- third-party libs first -->
+<script src="libraries/jquery-3.5.1.min.js"></script>
+<script src="libraries/p5.js"></script>
+<script src="libraries/mappa.js"></script>
+<script src="libraries/turf.min.js"></script>
+
+<!-- your config FIRST, only once -->
+<script src="./assets/js/config.js?v=dev3"></script>
+
+<!-- your app code AFTER config -->
+<script src="./assets/js/ui.js?v=dev3" defer></script>
+<script src="./assets/js/market.js?v=dev3" defer></script>
+<script src="./p5/visualisation.js?v=dev3" defer></script>
+
+</head>
+<body>
+  <div class="main">
+    <!-- Map Visualization - Always Full Screen -->
+    <div id="mapvis"></div>
+    
+    <!-- Taskbar -->
+    <div id="console">
+      <button id="infoBtn" class="task-button">info</button>
+      <button id="marketBtn" class="task-button">$</button>
+      <button id="chatBtn" class="task-button">chat</button>
+    </div>
+    
+    <!-- Back button (shown when info is displayed) -->
+    <div id="back">
+      <button id="backBtn">back</button>
+    </div>
+    
+    <!-- Toggle button for hiding all UI -->
+    <div id="hide">x</div>
+    <div id="show">+</div>
+    
+    <!-- User Interface Elements -->
+    <div id="interface">
+      <!-- Market Display -->
+      <div id="market">
+        <div id="buy">
+          <div id="buy-header">
+            latest bids<br>
+            ----------
+          </div>
+          <div id="buy-list">
+            waiting for bids...
+          </div>
+        </div>
+        <div id="price">
+          <div id="price-header">
+            market price<br>
+            ----------
+          </div>
+          <div id="price-value"></div>
+        </div>
+      </div>
+      
+      <!-- Chat Container -->
+      <div id="chatContainer">
+        <div id="chat"></div>
+        <form id="userChat" name="userChat">
+          <input id="username" name="user" placeholder="username" type="text">
+          <input id="userMessage" name="chat_string" placeholder="message" type="text">
+          <input type="submit" value="send">
+        </form>
+      </div>
+      
+      <!-- Info Panel -->
+      <div id="info">
+        <div id="infoMessage">
+         artist economy.
+          
+          <form id="emailForm" name="emailForm">
+            <input id="emailInput" name="email" placeholder="trader@fud.global" type="text"> 
+            <input id="emailSubmit" type="submit" value="submit">
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+  
+  <!-- Analytics -->
+  <!-- <script async src="https://www.googletagmanager.com/gtag/js?id=UA-180725757-1"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'UA-180725757-1');
+  </script> -->
+  
+  <!-- Application Scripts -->
+  <!-- IMPORTANT: Load visualization.js first since it initializes the map -->
+  <script src="p5/visualisation.js"></script>
+  <!-- Then load UI controls -->
+  <script src="assets/js/ui.js"></script>
+</body>
+</html>

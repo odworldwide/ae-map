@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Artist Economy – Cultural Weather Map</title>
+  <style>
+    html, body { height: 100%; margin: 0; font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; background:#0b0f14; color:#e5e7eb; }
+    #wrap { display:flex; height:100%; }
+    #left { flex: 1 1 auto; position:relative; }
+    #right { width: 360px; border-left:1px solid #1f2937; padding:16px; box-sizing:border-box; background:#0d1218; }
+    #canvas { width:100%; height:100%; display:block; }
+    .pill { display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; font-size:12px; background:#111827; border:1px solid #1f2937; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+    h1 { font-size:16px; margin:0 0 8px 0; font-weight:600; color:#f9fafb; }
+    .kpi { font-variant-numeric: tabular-nums; font-size:13px; opacity:.9; }
+    .muted { color:#9ca3af; font-size:12px; }
+    .divider { height:1px; background:#1f2937; margin:12px 0; }
+    .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+    a { color:#60a5fa; text-decoration:none; }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <div id="left"><canvas id="canvas"></canvas></div>
+    <aside id="right">
+      <h1>Now Dropping</h1>
+      <div class="row">
+        <span class="pill"><span class="dot" style="background:#8247FF"></span><span id="artist">—</span></span>
+        <span class="pill"><span class="dot" style="background:#FF7A59"></span><span id="release">—</span></span>
+      </div>
+      <div class="kpi">Hype <b id="kpi-hype">0</b> · Press <b id="kpi-press">0</b> · Virality <b id="kpi-vir">0.00</b></div>
+      <div class="kpi">Primary <b id="kpi-primary">—</b> · Floor <b id="kpi-floor">—</b> · Sold <b id="kpi-sold">—</b></div>
+      <div class="divider"></div>
+      <div class="muted">This canvas renders a stylized cultural map (regions = audience/market segments). A project orb moves across the terrain, shaped by 
+        hype/press/virality. Hook it up to your existing endpoints by editing <code>ENDPOINTS</code> below.</div>
+      <div class="divider"></div>
+      <div class="muted">Tips: hype → radius · press → halo · virality → pulse · listing pressure → trail thickness. Event codes steer toward different regions.</div>
+    </aside>
+  </div>
+
+  <script>
+    // ===== CONFIG =====
+    const ENDPOINTS = {
+     release: "http://127.0.0.1:5050/release_state",
+    market:  "http://127.0.0.1:5050/fud/market"    // existing
+      // chat: "/chat"        // optional
+    };
+
+    const COLORS = {
+      artist:'#8247FF', release:'#FF7A59', fan:'#2EC4B6', collector:'#F4B400', critic:'#FF4D4F', platform:'#00A3FF', market:'#7A838C', oracle:'#222222', person:'#111827'
+    };
+
+    // Define abstract cultural regions (normalized positions)
+    const REGIONS = [
+      { id:'mainstream', label:'Mainstream', x:.78, y:.30, color:'#ffd166' },
+      { id:'niche', label:'Niche Scenes', x:.28, y:.22, color:'#06d6a0' },
+      { id:'collectors', label:'Collectors', x:.18, y:.70, color:'#f4b400' },
+      { id:'tiktok', label:'TikTok', x:.66, y:.78, color:'#00a3ff' },
+      { id:'gallery', label:'Galleries', x:.48, y:.56, color:'#a3a1fb' }
+    ];
+
+    // Event code mapping (mirror your adapter)
+    const EVENT = { teaser:1, collab_reveal:2, critic_preview:3, drop:4, record_sale:5, controversy:6, award:7, platform_boost:8, supply_extension:9 };
+
+    // Home-region stickiness factor (how strongly the orb stays near its following)
+    const HOME_STICKINESS = 0.9; // 0..1 (higher = sti
+
+    // // Define abstract cultural regions (normalized positions)
+    // const REGIONS = [
+    //   { id:'mainstream', label:'Mainstream', x:.78, y:.30, color:'#ffd166' },
+    //   { id:'niche', label:'Niche Scenes', x:.28, y:.22, color:'#06d6a0' },
+    //   { id:'collectors', label:'Collectors', x:.18, y:.70, color:'#f4b400' },
+    //   { id:'tiktok', label:'TikTok', x:.66, y:.78, color:'#00a3ff' },
+    //   { id:'gallery', label:'Galleries', x:.48, y:.56, color:'#a3a1fb' }
+    // ];
+
+    // // Event code mapping (mirror your adapter)
+    // const EVENT = { teaser:1, collab_reveal:2, critic_preview:3, drop:4, record_sale:5, controversy:6, award:7, platform_boost:8, supply_extension:9 };
+
+    // ===== RENDERER =====
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    let W=0, H=0, DPR=window.devicePixelRatio||1;
+
+    function resize(){
+      W = canvas.clientWidth; H = canvas.clientHeight;
+      canvas.width = W*DPR; canvas.height = H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0);
+    }
+    window.addEventListener('resize', resize); resize();
+
+    // Utility mapping
+    const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
+    const lerp = (a,b,t)=>a+(b-a)*t;
+
+    // Soft blob drawing for regions
+    function drawRegion(x,y,r, color){
+      const g = ctx.createRadialGradient(x,y, r*0.2, x,y, r);
+      g.addColorStop(0, hexToRgba(color, .25));
+      g.addColorStop(1, hexToRgba(color, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+      // label
+      ctx.fillStyle = '#9ca3af'; ctx.font = '12px system-ui'; ctx.textAlign='center';
+      ctx.fillText(REGIONS.find(rr=>Math.abs(rr.x*W-x)<2 && Math.abs(rr.y*H-y)<2)?.label||'', x, y-r-6);
+    }
+
+    function hexToRgba(hex, a){
+      const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
+      if(!m) return `rgba(255,255,255,${a})`;
+      const [r,g,b]=[parseInt(m[1],16),parseInt(m[2],16),parseInt(m[3],16)];
+      return `rgba(${r},${g},${b},${a})`;
+    }
+
+    // Orb trail buffer
+    const trail = [];
+
+    // Sim state coming from API
+    const state = {
+      artist:'—', release:'—', hype:0, press:0, virality:0.0, listing:0.1, eventCode:0,
+      sold:0, editions:0, primaryBand:null, floor:null,
+      // visual position (start offscreen left)
+      pos:{x:-0.1, y:0.5}, vel:{x:0.002, y:0}, lastUpdate:performance.now()
+    };
+
+    // Choose a target region based on current state
+    function pickTargetRegion(){
+      // crude heuristic: press → gallery/mainstream, virality → TikTok, hype+collectability → collectors, low press → niche
+      const s = state;
+      const scores = new Map();
+      for(const r of REGIONS){ scores.set(r.id, 0); }
+      scores.set('tiktok', s.virality*100);
+      scores.set('mainstream', s.hype*0.6 + s.press*1.0);
+      scores.set('gallery', s.press*0.9 + s.listing*10);
+      scores.set('collectors', s.hype*0.4 + (state.floor? 20:0));
+      scores.set('niche', Math.max(0, 40 - s.press));
+      let best = 'mainstream', bestVal = -1;
+      for(const [k,v] of scores){ if(v>bestVal){ best=k; bestVal=v; } }
+      return REGIONS.find(r=>r.id===best);
+    }
+
+    function updatePhysics(dt){
+      const target = pickTargetRegion();
+      const tx = target.x, ty = target.y;
+      // Steering towards target (in normalized coords)
+      const k = 0.6; // attraction strength
+      const vx = (tx - state.pos.x) * k * dt;
+      const vy = (ty - state.pos.y) * k * dt;
+      state.vel.x = clamp(state.vel.x*0.9 + vx, -1, 1);
+      state.vel.y = clamp(state.vel.y*0.9 + vy, -1, 1);
+      state.pos.x = state.pos.x + state.vel.x*dt;
+      state.pos.y = state.pos.y + state.vel.y*dt;
+      state.pos.x = clamp(state.pos.x, -0.1, 1.1);
+      state.pos.y = clamp(state.pos.y, 0.05, 0.95);
+
+      // trail capture (thickness from listing pressure)
+      trail.push({ x: state.pos.x*W, y: state.pos.y*H, t: performance.now(), w: 1 + state.listing*8 });
+      while(trail.length>600) trail.shift();
+    }
+
+    function draw(){
+      ctx.clearRect(0,0,W,H);
+
+      // background grid
+      ctx.fillStyle = '#0b0f14'; ctx.fillRect(0,0,W,H);
+      ctx.strokeStyle = '#111827'; ctx.lineWidth = 1;
+      for(let x=0; x<W; x+=64){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+      for(let y=0; y<H; y+=64){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+      // ambient heat zones per region
+      for(const r of REGIONS){ drawRegion(r.x*W, r.y*H, Math.min(W,H)*0.28, r.color); }
+
+      // trail
+      ctx.lineCap='round'; ctx.lineJoin='round';
+      ctx.beginPath();
+      for(let i=1;i<trail.length;i++){
+        const a = trail[i-1], b = trail[i];
+        ctx.strokeStyle = hexToRgba('#7A838C', clamp(0.08 + state.virality*0.3, 0.05, 0.6));
+        ctx.lineWidth = b.w;
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
+
+      // orb (radius from hype, halo from press, pulse from virality)
+      const x = state.pos.x*W, y = state.pos.y*H;
+      const radius = 6 + (state.hype/100)*28;
+
+      // halo
+      const halo = ctx.createRadialGradient(x,y, radius*0.8, x,y, radius*2.2);
+      halo.addColorStop(0, hexToRgba(COLORS.release, clamp(0.10 + state.press/180, 0.08, 0.35)));
+      halo.addColorStop(1, hexToRgba(COLORS.release, 0));
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x,y,radius*2.2,0,Math.PI*2); ctx.fill();
+
+      // core (pulsing)
+      const pulse = 1 + Math.sin(performance.now()/200 * (1+state.virality*5)) * (0.06 + state.virality*0.18);
+      ctx.fillStyle = COLORS.release; ctx.beginPath(); ctx.arc(x,y,radius*pulse,0,Math.PI*2); ctx.fill();
+
+      // outline
+      ctx.strokeStyle = '#0b0f14'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x,y,radius*pulse,0,Math.PI*2); ctx.stroke();
+
+      // event ping
+      if(state.eventCode===EVENT.drop){
+        ctx.strokeStyle = hexToRgba('#ffffff', .2);
+        for(let r=radius*3;r<radius*8;r+=radius*1.2){ ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.stroke(); }
+      }
+
+      // region centers (subtle)
+      ctx.fillStyle = '#9ca3af'; ctx.font='11px system-ui'; ctx.textAlign='center';
+      for(const r of REGIONS){ ctx.fillStyle='#9ca3af'; ctx.fillText(r.label, r.x*W, r.y*H + 42); }
+    }
+
+    // ===== DATA LOOP =====
+    async function poll(){
+      try {
+        const [rel, mkt] = await Promise.all([
+          fetch(ENDPOINTS.release).then(r=>r.json()),
+          fetch(ENDPOINTS.market).then(r=>r.json())
+        ]);
+        // Expecting release payload like: { artist, release, hype, press, virality, event, sell_through, ... }
+        state.artist = rel.artist || state.artist;
+        state.release = rel.release || state.release;
+        state.hype = Number(rel.hype||0);
+        state.press = Number(rel.press||0);
+        state.virality = Number(rel.virality||0);
+        state.listing = Number(rel.listing_pressure||rel.listing||0.1);
+        state.eventCode = EVENT[rel.event] || rel.event || 0;
+
+        // market
+        state.sold = (mkt.primary && mkt.primary.sold) || 0;
+        state.editions = (mkt.primary && mkt.primary.editions) || 0;
+        state.primaryBand = (mkt.primary && mkt.primary.price_band) || null;
+        state.floor = (mkt.secondary && mkt.secondary.floor) || null;
+
+        // UI side panel
+        document.getElementById('artist').textContent = state.artist;
+        document.getElementById('release').textContent = state.release;
+        document.getElementById('kpi-hype').textContent = Math.round(state.hype);
+        document.getElementById('kpi-press').textContent = Math.round(state.press);
+        document.getElementById('kpi-vir').textContent = state.virality.toFixed(2);
+        document.getElementById('kpi-primary').textContent = state.primaryBand? `${state.primaryBand[0]}–${state.primaryBand[1]}` : '—';
+        document.getElementById('kpi-floor').textContent = state.floor ?? '—';
+        document.getElementById('kpi-sold').textContent = state.editions? `${state.sold}/${state.editions}` : '—';
+      } catch(e){ console.warn('poll error', e); }
+    }
+
+    setInterval(poll, 1000);
+
+    // ===== MAIN LOOP =====
+    let last = performance.now();
+    function tick(now){
+      const dt = Math.min(0.05, (now-last)/1000); // clamp dt
+      last = now;
+      updatePhysics(dt);
+      draw();
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    // kick first poll
+    poll();
+  </script>
+</body>
+</html>
