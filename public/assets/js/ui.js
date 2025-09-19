@@ -147,6 +147,12 @@ const ChatSystem = {
       const chat = await response.json();
 
       $("#chat").html('');
+      const $chat = $("#chat");
+      if ($chat.length === 0) return; // not on this page
+      $chat.html("");
+      // Removed unresolved placeholder code
+      const el = $chat[0];
+      el.scrollTop = el.scrollHeight;
       chat.forEach(msg => {
        const entityColor = UI_CONFIG.colors[msg.entityType] || 'white';
         $("#chat").append(

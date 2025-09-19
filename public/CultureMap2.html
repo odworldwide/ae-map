@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Artist Economy – Cultural Weather Map</title>
+  <link href="assets/css/styles.css" rel="stylesheet">
+  <script src="https://w.soundcloud.com/player/api.js"></script>
+  <script src="libraries/pixi.min.js"></script>
+  <style>
+    html, body { height:100%; margin:0; background:#0a0c0f; color:#e5e7eb; }
+    /* Fullscreen canvas lives where the old map lived */
+    #mapvis{ position:fixed; inset:0; }
+   /* 2D canvas ON TOP of Pixi */
+#culturalCanvas{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  display:block;
+  z-index: 2;              /* ⬆ labels/orb/trail live here */
+  pointer-events:auto;
+}
+
+/* optional: class we’ll set on the Pixi view */
+.pixi-underlay{
+  position:absolute;
+  inset:0;
+  z-index: 1;              /* ⬇ sits UNDER the 2D canvas */
+  pointer-events:none;     /* never eats clicks */
+  mix-blend-mode: screen;  /* subtle glow; remove if you don’t want it */
+  opacity:.9;
+}
+    /* Make market/chat readable on dark background */
+    #market, #chatContainer{
+      background:rgba(8,10,12,.75);
+      border:1px solid rgba(255,255,255,.08);
+      border-radius:12px;
+      padding:12px;
+    }
+    #price-header, #buy-header { color:#e5e7eb; }
+    #chatContainer #chat{ max-height:38vh; overflow-y:auto; font-size:14px; line-height:1.35; color:#e7e7e7; }
+
+    /* Chips inside #info */
+    .pill{ display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; font-size:12px;
+           background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08); }
+    .dot{ width:10px; height:10px; border-radius:50%; display:inline-block; }
+    .kpi{ font-variant-numeric:tabular-nums; font-size:13px; opacity:.95; }
+  </style>
+</head>
+<body>
+  <div class="main">
+    <!-- Canvas (replaces map) -->
+    <div id="mapvis"><canvas id="culturalCanvas"></canvas></div>
+
+    <!-- OG Taskbar -->
+    <div id="console">
+      <button id="infoBtn" class="task-button">info</button>
+      <button id="marketBtn" class="task-button">$</button>
+      <button id="chatBtn" class="task-button">chat</button>
+    </div>
+    <div id="back"><button id="backBtn">back</button></div>
+    <div id="hide">x</div><div id="show">+</div>
+
+    <!-- OG Panels -->
+    <div id="interface">
+      <div id="market">
+        <div id="buy">
+          <div id="buy-header">latest bids<br>----------</div>
+          <div id="buy-list">waiting for bids...</div>
+        </div>
+        <div id="price" style="margin-top:8px;">
+          <div id="price-header">market price<br>----------</div>
+          <div id="price-value"></div>
+        </div>
+      </div>
+
+      <div id="chatContainer">
+        <div id="chat"></div>
+        <form id="userChat" name="userChat">
+          <input id="username" name="user" placeholder="username" type="text">
+          <input id="userMessage" name="chat_string" placeholder="message" type="text">
+          <input type="submit" value="send">
+        </form>
+      </div>
+
+      <div id="info">
+        <div id="infoMessage">
+          <div style="margin-bottom:8px; font-size:16px; font-weight:600; color:#f9fafb;">Notable Events</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+            <span class="pill"><span class="dot" style="background:#8247FF"></span><span id="artist">—</span></span>
+            <span class="pill"><span class="dot" style="background:#FF7A59"></span><span id="release">—</span></span>
+          </div>
+          <div class="kpi">Hype <b id="kpi-hype">0</b> · Press <b id="kpi-press">0</b> · Virality <b id="kpi-vir">0.00</b></div>
+          <div class="kpi">Primary <b id="kpi-primary">—</b> · Floor <b id="kpi-floor">—</b> · Sold <b id="kpi-sold">—</b></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- <script type="module">
+  import { Application, Assets, Sprite, Graphics } from 'libraries/pixi.min.js';
+
+  // Guard against duplicates on hot reload
+  if (window.__PIXILogoApp) {
+    try { window.__PIXILogoApp.destroy(true); } catch {}
+    window.__PIXILogoApp = null;
+  }
+
+  const host = document.getElementById('mapvis');
+  if (!host) {
+    console.warn('[PixiLogo] #mapvis not found — skipping Pixi overlay.');
+  } else {
+    const app = new Application();
+    await app.init({
+      backgroundAlpha: 0,
+      antialias: true,
+      resizeTo: host,              // follow #mapvis
+      powerPreference: 'high-performance'
+    });
+    window.__PIXILogoApp = app;
+
+    // layer above your 2D canvas
+    const cvs = app.canvas;
+    Object.assign(cvs.style, {
+      position: 'absolute',
+      inset: '0',
+      zIndex: '3',
+      pointerEvents: 'none'        // let clicks pass through
+    });
+    host.appendChild(cvs);
+
+    const LOGO_URL = 'assets/img/od_logo_transparent.png'; // <-- make sure this exists!
+    let logo;
+
+    try {
+      const texture = await Assets.load(LOGO_URL);
+      logo = new Sprite(texture);
+    } catch (e) {
+      console.warn(`[PixiLogo] Could not load ${LOGO_URL}. Using vector fallback.`, e);
+      // Fallback: simple stroked circle so you still see something
+      const g = new Graphics();
+      g.circle(0, 0, 70).stroke({ color: 0xffffff, alpha: 0.25, width: 2 }).fill(0xffffff, 0.06);
+      logo = g; // treat the vector as "logo"
+    }
+
+    logo.anchor?.set?.(0.5); // only exists on Sprite; Graphics won’t have anchor
+    app.stage.addChild(logo);
+
+    function layout() {
+      const cx = app.screen.width * 0.5;
+      const cy = app.screen.height * 0.5;
+      logo.position.set(cx, cy);
+
+      // Scale relative to viewport; tweak base to taste
+      const scale = Math.min(app.screen.width, app.screen.height) / 720;
+      if (logo.scale?.set) logo.scale.set(scale);
+      else logo.scale = { x: scale, y: scale }; // Graphics compat for v8
+    }
+    layout();
+    window.addEventListener('resize', layout);
+
+    // subtle breathing (toggle with BREATHING)
+    const BREATHING = true;
+    let t = 0;
+    const base = 1;
+    app.ticker.add((delta) => {
+      if (!BREATHING) return;
+      t += delta / 60;
+      const s = base * (1 + Math.sin(t * 1.2) * 0.03);
+      if (logo.scale?.set) logo.scale.set(s);
+      else { logo.scale.x = s; logo.scale.y = s; }
+      logo.alpha = 0.92 + Math.sin(t * 1.2) * 0.05;
+    });
+  }
+</script> -->
+<script>
+(function () {
+  if (!window.PIXI) {
+    console.warn('[PixiLogo] PIXI missing – check <script src="./libraries/pixi.min.js">');
+    return;
+  }
+
+  // Prevent duplicates during hot reloads
+  if (window.__PIXILogoApp) {
+    try { window.__PIXILogoApp.destroy(true); } catch(e) {}
+    window.__PIXILogoApp = null;
+  }
+
+  const host = document.getElementById('mapvis');
+  if (!host) return;
+
+  // v6/v7 style: options in constructor, use app.view
+  const app = new PIXI.Application({
+    backgroundAlpha: 0,
+    antialias: true,
+    resizeTo: host,              // auto-resize to #mapvis
+    powerPreference: 'high-performance'
+  });
+  window.__PIXILogoApp = app;
+
+  // Position overlay above your 2D canvas
+  const view = app.view;
+  view.classList.add('pixi-underlay');   // 👈 uses CSS above
+  view.style.position = 'absolute';
+  view.style.inset = '0';
+  view.style.zIndex = '3';
+  view.style.pointerEvents = 'none';
+  host.appendChild(view);
+
+  const LOGO_URL = 'assets/img/od_logo_transparent_2.png';
+
+  PIXI.Assets.load(LOGO_URL).then((texture) => {
+    const logo = new PIXI.Sprite(texture);
+    logo.anchor.set(0.5);
+    logo.alpha = 0.95;
+    app.stage.addChild(logo);
+
+    // Center & scale
+    const layout = () => {
+      const w = app.renderer.width;
+      const h = app.renderer.height;
+      logo.position.set(w / 2, h / 2);
+      const s = Math.min(w, h) / 720; // tweak base size
+      logo.scale.set(s);
+    };
+    layout();
+    window.addEventListener('resize', layout);
+
+    // Optional subtle breathing
+    const BREATHING = false;
+    let t = 0;
+    let baseScale = logo.scale.x;
+    app.ticker.add((delta) => {
+      if (!BREATHING) return;
+      t += delta / 60;
+      const pulse = 1 + Math.sin(t * 1.2) * 0.03;
+      logo.scale.set(baseScale * pulse);
+      logo.alpha = 0.9 + Math.sin(t * 1.2) * 0.05;
+    });
+  }).catch((e) => {
+    console.warn('[PixiLogo] Failed to load logo, showing fallback', e);
+    const g = new PIXI.Graphics();
+    g.circle(0, 0, 60).fill(0xffffff, 0.08).stroke({ color: 0xffffff, alpha: 0.25, width: 2 });
+    g.position.set(app.renderer.width / 2, app.renderer.height / 2);
+    app.stage.addChild(g);
+  });
+})();
+</script>
+
+
+  <!-- Orb + polling (scoped; no globals) -->
+  <script>
+  window.addEventListener('DOMContentLoaded', () => {
+    // ---- Endpoints ----
+    const ENDPOINTS = {
+      release: "http://127.0.0.1:5050/release_state",
+      market:  "http://127.0.0.1:5050/fud/market",
+    };
+
+    // ---- Visual constants ----
+    const BRAND_NAME = '';
+    const COLORS = {
+      artist:'#8247FF', release:'#FF7A59', fan:'#2EC4B6', collector:'#F4B400',
+      critic:'#FF4D4F', platform:'#00A3FF', market:'#7A838C'
+    };
+    const BRAND = {
+      baseFactor: 0.065,     // % of min(W,H) → base font size
+      breatheAmp: 0.06,      // 6% scale oscillation
+      breatheSpeed: 0.8,     // Hz
+      haloSpin: 28,          // px/sec dash offset
+      parallax: 10,          // px max mouse offset
+      glowBoost: 100          // extra shadowBlur at high hype/virality
+};
+    const REGIONS = [
+      { id:'mainstream', label:'mainstream',x:.48, y:.56,  color:'#ffd166' },
+      { id:'niche',      label:'niche', x:.28, y:.22, color:'#06d6a0' },
+      { id:'collectors', label:'sponsors', x:.18, y:.70, color:'#f4b400' },
+      { id:'tiktok',     label:'social', x:.66, y:.78, color:'#00a3ff' },
+      { id:'streaming',    label:'live', x:.78, y:.30, color:'#FF2600' }
+       
+    ];
+    const EVENT = { teaser:1, collab_reveal:2, critic_preview:3, drop:4, record_sale:5, controversy:6, award:7, platform_boost:8, supply_extension:9 };
+
+    // ---- Tuning ----
+    const AUTOPILOT = true;
+    const HOME_STICKINESS = 0.42;
+    const SWITCH_COOLDOWN_MS = 2200;
+    const STAY_MARGIN = 6;
+    const EMA_ALPHA = 0.18;
+    const MOMENTUM_ALPHA = 0.25;
+    const TIKTOK_GATE = 0.05;
+
+    // ---- Canvas ----
+    const canvas = document.getElementById('culturalCanvas');
+    const ctx = canvas.getContext('2d');
+    let W=0, H=0, DPR=window.devicePixelRatio||1;
+    function resize(){
+      W = canvas.clientWidth; H = canvas.clientHeight;
+      canvas.width = W*DPR; canvas.height = H*DPR;
+      ctx.setTransform(DPR,0,0,DPR,0,0);
+    }
+    window.addEventListener('resize', resize); resize();
+
+    // ---- Helpers ----
+    const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
+    const clamp01 = v=>clamp(v,0,1);
+    const lerp = (a,b,t)=>a+(b-a)*t;
+    const tanh = x => Math.tanh ? Math.tanh(x) : (Math.exp(x)-Math.exp(-x))/(Math.exp(x)+Math.exp(-x));
+    const hexToRgba = (hex, a)=>{
+      const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
+      if(!m) return `rgba(255,255,255,${a})`;
+      const [r,g,b]=[parseInt(m[1],16),parseInt(m[2],16),parseInt(m[3],16)];
+      return `rgba(${r},${g},${b},${a})`;
+    };
+    const ema=(prev,val,a)=>(1-a)*prev + a*val;
+
+    // ---- State ----
+    const trail = [];
+    const TRAIL = {
+  max: 1400,       // keep more points for a longer comet
+  persistMs: 6500, // each segment can live up to this long (used in render)
+  baseAlpha: 0.8,
+  widthFade: 0.55
+};
+
+    const WANDER = {
+  orbitMin: 0.012,    // min orbit radius in normalized units
+  orbitMax: 0.05,     // max orbit radius (scales with hype/virality)
+  omegaBase: 0.7,     // base angular speed (radians/sec)
+  jitter: 0.007       // extra little meander
+};
+
+const SPEED = { min: 20, max: 520 }; // px/sec → tune to your scene
+const TRAIL_COLORS = { cold:'#5eead4', hot:'#ff7a59' }; // cyan → hot orange
+
+    const state = {
+      // add these to your state object
+orbitAngle: Math.random() * Math.PI * 2,
+      artist:'—', release:'—',
+      hype:0, press:0, virality:0.0, listing:0.1,
+      eventCode:0, following:{},
+      sold:0, editions:0, primaryBand:null, floor:null,
+      _currentTarget:null, _lastSwitch:0,
+      _price:100, _pricePrev:100, _priceMom:0,
+      _bids:0, _asks:0, _bidPressure:0,
+      _hypeEMA:0, _pressEMA:0, _virEMA:0,
+      _nextMicroAt: performance.now()+2000,
+      pos:{x:-0.1, y:0.5}, vel:{x:0.002, y:0}, lastUpdate:performance.now()
+    };
+
+  function drawBrandMark() {
+  const t = performance.now() / 1000;
+  const centerX = W / 2, centerY = H / 2;
+
+  // Brand reacts to mouse (subtle)
+  const ox = -mouse.nx * BRAND.parallax;
+  const oy = -mouse.ny * BRAND.parallax;
+
+  // Responsive font size + breathing scale
+  const baseSize = Math.max(28, Math.min(W, H) * BRAND.baseFactor);
+  const breathe = 1 + Math.sin(t * Math.PI * 2 * BRAND.breatheSpeed) * BRAND.breatheAmp;
+
+  // Intensity follows hype/virality (0..1)
+  const intensity = Math.min(1, (state._hypeEMA + state._virEMA) * 0.7);
+
+  // --- center bloom (soft) ---
+  const bloomR = baseSize * (6.5 + intensity * 2.0);
+  const bloom = ctx.createRadialGradient(centerX+ox, centerY+oy, 0, centerX+ox, centerY+oy, bloomR);
+  bloom.addColorStop(0, `rgba(124,58,237,${0.05 + intensity*0.08})`);
+  bloom.addColorStop(1, 'rgba(124,58,237,0)');
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = bloom;
+  ctx.beginPath(); ctx.arc(centerX+ox, centerY+oy, bloomR, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+
+  // --- rotating dashed halo ---
+  ctx.save();
+  const R = baseSize * (5.5 + intensity * 1.5);
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([10, 16]);
+  ctx.lineDashOffset = -t * BRAND.haloSpin * (0.6 + intensity*0.8);
+  ctx.strokeStyle = `rgba(168,85,247,${0.12 + intensity*0.12})`;
+  ctx.beginPath(); ctx.arc(centerX+ox, centerY+oy, R, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  // --- main text (gradient + glow + sheen) ---
+  ctx.save();
+  ctx.translate(centerX+ox, centerY+oy);
+  // ctx.scale(breathe, breathe); // breathing
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${baseSize}px Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`;
+
+  const grad = ctx.createLinearGradient(-baseSize*4, -baseSize, baseSize*4, baseSize);
+  grad.addColorStop(0, `rgba(56,189,248,${0.55 + intensity*0.25})`); // cyan
+  grad.addColorStop(1, `rgba(168,85,247,${0.55 + intensity*0.25})`); // purple
+
+  ctx.shadowColor = `rgba(168,85,247,${0.18 + intensity*0.25})`;
+  ctx.shadowBlur = 18 + intensity * BRAND.glowBoost;
+  ctx.fillStyle = grad;
+  ctx.fillText(BRAND_NAME, 0, 0);
+
+  // hairline stroke for clarity
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.strokeText(BRAND_NAME, 0, 0);
+
+  // moving sheen
+  const p = (Math.sin(t * 0.6) * 0.5 + 0.5); // 0..1
+  const sheen = ctx.createLinearGradient(-baseSize*3, 0, baseSize*3, 0);
+  sheen.addColorStop(Math.max(0, p - 0.17), 'rgba(255,255,255,0)');
+  sheen.addColorStop(p, `rgba(255,255,255,${0.12 + intensity*0.10})`);
+  sheen.addColorStop(Math.min(1, p + 0.17), 'rgba(255,255,255,0)');
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = sheen;
+  ctx.fillText(BRAND_NAME, 0, 0);
+
+  ctx.restore();
+}
+
+
+    function updateDerived(){
+      state._hypeEMA = ema(state._hypeEMA, state.hype/100, EMA_ALPHA);
+      state._pressEMA = ema(state._pressEMA, state.press/100, EMA_ALPHA);
+      state._virEMA  = ema(state._virEMA,  state.virality,   EMA_ALPHA);
+      state.hype = Math.max(0, state.hype - 0.15);
+      state.press = Math.max(0, state.press - 0.10);
+      state.virality = Math.max(0, state.virality - 0.002);
+      const dp = state._price - state._pricePrev; state._pricePrev = state._price;
+      state._priceMom = ema(state._priceMom, dp, MOMENTUM_ALPHA);
+      state._bidPressure = (state._asks>0) ? (state._bids/state._asks) : (state._bids>0? 2 : 0);
+    }
+
+    function dominantFollowingRegion(){
+      let best=null, val=-Infinity;
+      for(const [k,v] of Object.entries(state.following||{})){ if(v>val){ best=k; val=v; } }
+      return best;
+    }
+
+    function pickTargetRegion(){
+      const s = state; const home = dominantFollowingRegion();
+      const virGate = (s._virEMA >= TIKTOK_GATE) || (s.eventCode===EVENT.platform_boost);
+      const sellThrough = (s.editions? (s.sold/s.editions):0);
+      const pricePulse = clamp01( tanh(s._priceMom/4)*0.5 + 0.5 );
+      const demandHeat = clamp01( (s._bids + s._asks) / 40 );
+
+      const scores = new Map(REGIONS.map(r=>[r.id,0]));
+      scores.set('tiktok',     (virGate?1:0.25)*(s._virEMA*60 + demandHeat*10));
+      scores.set('mainstream', s._hypeEMA*40 + s._pressEMA*55 + demandHeat*8);
+      scores.set('streaming',    s._pressEMA*70 + s.listing*12);
+      scores.set('collectors', s._hypeEMA*25 + pricePulse*40 + Math.max(0,sellThrough-0.5)*20 + (s._bidPressure>1? (s._bidPressure-1)*15 : 0));
+      scores.set('niche',      Math.max(0, 35 - s._pressEMA*50));
+      if(home && scores.has(home)) scores.set(home, scores.get(home)+16);
+
+      let bestId=null, bestVal=-Infinity;
+      for(const [id,val] of scores){ if(val>bestVal){ bestId=id; bestVal=val; } }
+
+      const now = performance.now();
+      if(s._currentTarget){
+        const curVal = scores.get(s._currentTarget) ?? -Infinity;
+        if((now - s._lastSwitch) < SWITCH_COOLDOWN_MS) return REGIONS.find(r=>r.id===s._currentTarget);
+        if(curVal >= bestVal - STAY_MARGIN)          return REGIONS.find(r=>r.id===s._currentTarget);
+      }
+      s._currentTarget = bestId; s._lastSwitch = now;
+      return REGIONS.find(r=>r.id===bestId);
+    }
+
+    // function updatePhysics(dt){
+    //   updateDerived();
+
+    //   if (AUTOPILOT && performance.now() >= state._nextMicroAt){
+    //     fireMicroEvent();
+    //     state._nextMicroAt = performance.now() + (3000 + Math.random()*5000);
+    //   }
+
+    //   const target = pickTargetRegion();
+    //   const k = 0.56;
+    //   const vx = (target.x - state.pos.x) * k * dt;
+    //   const vy = (target.y - state.pos.y) * k * dt;
+    //   state.vel.x = clamp(state.vel.x*0.9 + vx, -1, 1);
+    //   state.vel.y = clamp(state.vel.y*0.9 + vy, -1, 1);
+
+    //   const t = performance.now()/1000;
+    //   state.vel.x += Math.sin(t*0.7)*0.0015*dt;
+    //   state.vel.y += Math.cos(t*0.6)*0.0012*dt;
+
+    //   state.pos.x = clamp(state.pos.x + state.vel.x*dt, -0.05, 1.05);
+    //   state.pos.y = clamp(state.pos.y + state.vel.y*dt,  0.06, 0.94);
+
+    //   const homeId = dominantFollowingRegion();
+    //   if(homeId){
+    //     const home = REGIONS.find(r=>r.id===homeId);
+    //     state.pos.x = lerp(state.pos.x, home.x, HOME_STICKINESS*dt);
+    //     state.pos.y = lerp(state.pos.y, home.y, HOME_STICKINESS*dt);
+    //   }
+
+    //   trail.push({ x: state.pos.x*W, y: state.pos.y*H, t: performance.now(), w: 1 + state.listing*8 });
+    //   while(trail.length>600) trail.shift();
+    // }
+    function updatePhysics(dt){
+  updateDerived();
+
+  if (AUTOPILOT && performance.now() >= state._nextMicroAt){
+    fireMicroEvent();
+    state._nextMicroAt = performance.now() + (3000 + Math.random()*5000);
+  }
+
+  const target = pickTargetRegion();
+  const tSec = performance.now()/1000;
+
+  // --- orbit radius reacts to energy (hype+virality EMA) ---
+  const energy = clamp01((state._hypeEMA + state._virEMA) * 0.9);
+  const orbitR = lerp(WANDER.orbitMin, WANDER.orbitMax, energy);
+
+  // advance orbit angle
+  state.orbitAngle += (WANDER.omegaBase * (0.6 + energy)) * dt;
+
+  // subtle wander
+  const wanderX = Math.sin(tSec * 0.9 + target.x * 6.13) * WANDER.jitter;
+  const wanderY = Math.cos(tSec * 1.1 + target.y * 7.77) * WANDER.jitter;
+
+  // desired point = region center + (orbit + wander)
+  const tx = clamp(target.x + Math.cos(state.orbitAngle) * orbitR + wanderX, 0.02, 0.98);
+  const ty = clamp(target.y + Math.sin(state.orbitAngle) * orbitR + wanderY, 0.08, 0.92);
+
+  // spring toward desired point (your k)
+  const k = 0.56;
+  const vx = (tx - state.pos.x) * k * dt;
+  const vy = (ty - state.pos.y) * k * dt;
+  state.vel.x = clamp(state.vel.x*0.9 + vx, -1, 1);
+  state.vel.y = clamp(state.vel.y*0.9 + vy, -1, 1);
+
+  // ambient drift (unchanged)
+  const t = tSec;
+  state.vel.x += Math.sin(t*0.7)*0.0015*dt;
+  state.vel.y += Math.cos(t*0.6)*0.0012*dt;
+
+  // integrate with bounds
+  const prevX = state.pos.x, prevY = state.pos.y;
+  state.pos.x = clamp(state.pos.x + state.vel.x*dt, -0.05, 1.05);
+  state.pos.y = clamp(state.pos.y + state.vel.y*dt,  0.06, 0.94);
+
+  // gentle pull to home region (unchanged)
+  const homeId = dominantFollowingRegion();
+  if(homeId){
+    const home = REGIONS.find(r=>r.id===homeId);
+    state.pos.x = lerp(state.pos.x, home.x, HOME_STICKINESS*dt);
+    state.pos.y = lerp(state.pos.y, home.y, HOME_STICKINESS*dt);
+  }
+
+  // capture trail (store speed so the trail can react)
+  const dx = (state.pos.x - prevX) * W;
+  const dy = (state.pos.y - prevY) * H;
+  const speedPx = Math.hypot(dx, dy) / Math.max(dt, 1e-4); // px/sec
+
+  trail.push({
+    x: state.pos.x*W,
+    y: state.pos.y*H,
+    t: performance.now(),
+    w: 1 + state.listing*8,
+    s: speedPx
+  });
+  while(trail.length > TRAIL.max) trail.shift();
+}
+
+
+ function render(){
+  ctx.clearRect(0,0,W,H);
+
+  // background
+  const g = ctx.createLinearGradient(0,0,W,H);
+  g.addColorStop(0,'#0a0c10'); g.addColorStop(1,'#0b0f14');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+  // regions first (background)
+  // renderRegions();
+
+  // brand mark ABOVE regions, BELOW orb/trail
+  // drawBrandMark();
+
+function drawRegionLabels(){
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = '12px Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif';
+  for (const r of REGIONS){
+    const cx = r.x * W;
+    const cy = r.y * H;
+    const R = Math.min(W, H) * 0.26;
+    // Check if the mouse is inside the region for a hover effect
+    const hovered = isInsideRegion(r, mouse.x, mouse.y);
+    ctx.fillStyle = hovered ? '#ffffff' : '#a3aab4'; // white on hover, muted gray otherwise
+    ctx.fillText(r.label, cx, cy + R * 0.75);
+  }
+  ctx.restore();
+}
+
+function render(){
+  ctx.clearRect(0,0,W,H);
+  // background → regions → trail → orb …
+  // …
+  drawRegionLabels();  // 👈 ALWAYS last
+}
+
+  // --- Regions (same as before, optional shimmer/pulse) ---
+  const t = performance.now()/1000;
+  for(const r of REGIONS){
+    const cx = r.x*W, cy = r.y*H, R = Math.min(W,H)*0.26;
+    const pulse = 0.12 + 0.05*Math.sin(t*0.5 + r.x*3);
+    const grad = ctx.createRadialGradient(cx,cy,R*0.2, cx,cy,R);
+    grad.addColorStop(0, hexToRgba(r.color, pulse));
+    grad.addColorStop(1, hexToRgba(r.color, 0));
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
+
+    // label plate
+    ctx.fillStyle = '#d1d5db';
+    ctx.font = '12px Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#6B7280'; // muted gray
+    ctx.fillText(r.label, cx, cy + R * 0.75);
+  }
+
+  // --- Trail (reactive comet) ---
+{
+  const now = performance.now();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (let i=1; i<trail.length; i++){
+    const a = trail[i-1], b = trail[i];
+    const age = (now - b.t) / TRAIL.persistMs;   // 0..1
+    if (age >= 1) continue;
+
+    // speed → heat (0..1)
+    const heat = clamp01((b.s - SPEED.min) / (SPEED.max - SPEED.min));
+
+    // fade curves
+    const fade = 1 - age; // linear fade; try (1-age)**1.2 for slightly longer tail
+
+    // ---- pass 1: soft afterglow (wide, low alpha) ----
+    const alpha1 = TRAIL.baseAlpha * 0.45 * fade * (0.4 + 0.6*heat);
+    const width1 = b.w * 1.8 * (0.6 + 0.9*heat) * (0.85 + 0.15*Math.sin(b.t*0.01));
+    ctx.strokeStyle = mixHex(TRAIL_COLORS.cold, TRAIL_COLORS.hot, heat, alpha1);
+    ctx.lineWidth = width1;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+
+    // ---- pass 2: bright core (thin, high alpha) ----
+    const alpha2 = TRAIL.baseAlpha * 0.85 * fade;
+    const width2 = b.w * 0.9 * (1 - age*TRAIL.widthFade);
+    ctx.strokeStyle = mixHex('#ffffff', TRAIL_COLORS.hot, heat*0.6, alpha2);
+    ctx.lineWidth = Math.max(0.75, width2);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  ctx.restore();
+}
+  // --- Orb ---
+  const x = state.pos.x*W, y = state.pos.y*H;
+  const radius = 7 + (state.hype/100)*26;
+
+  // layered glow
+  for (let i=3; i>0; i--) {
+    const glowR = radius * (1.5 + i*0.5);
+    const alpha = 0.05 * i + state.virality * 0.08;
+    const g = ctx.createRadialGradient(x,y, radius, x,y, glowR);
+    g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, glowR, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  // pulsing core
+const pulse = 1 + Math.sin(performance.now()/180 * (1 + state.virality*5)) * (0.12 + state.virality*0.3);
+ctx.fillStyle = COLORS.release;
+ctx.beginPath();
+ctx.arc(x, y, radius * pulse, 0, Math.PI*2);
+ctx.fill();
+
+// increase random shimmer frequency:
+if (Math.random() < 0.2) { // increased from 0.1 to 0.2
+  ctx.fillStyle = `rgba(255,255,255,${0.02+Math.random()*0.03})`;
+  ctx.beginPath();
+  ctx.arc(x + (Math.random()-0.5)*radius*0.5,
+          y + (Math.random()-0.5)*radius*0.5,
+          1 + Math.random()*2, 0, Math.PI*2);
+  ctx.fill();
+}
+
+  // glossy highlight
+  const grad = ctx.createRadialGradient(x-radius/3,y-radius/3,radius*0.2,x,y,radius);
+  grad.addColorStop(0, 'rgba(255,255,255,0.8)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x,y,radius,0,Math.PI*2);
+  ctx.fill();
+
+  // outline
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x,y,radius*pulse,0,Math.PI*2);
+  ctx.stroke();
+
+  // random shimmer specks
+  if(Math.random()<0.1){
+    ctx.fillStyle = `rgba(255,255,255,${0.02+Math.random()*0.03})`;
+    ctx.beginPath();
+    ctx.arc(x+(Math.random()-0.5)*radius*0.5,
+            y+(Math.random()-0.5)*radius*0.5,
+            1+Math.random()*2,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  // event ripple
+  if(state.eventCode===EVENT.drop){
+    ctx.strokeStyle = hexToRgba('#ffffff', .18);
+    for(let r=radius*3;r<radius*8;r+=radius*1.25){
+      ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.stroke();
+    }
+  }
+}
+
+
+// data poll
+    async function poll(){
+      try{
+        const [rel, mkt] = await Promise.all([
+          fetch(ENDPOINTS.release).then(r=>r.json()),
+          fetch(ENDPOINTS.market).then(r=>r.json())
+        ]);
+        state.artist  = rel.artist  || state.artist;
+        state.release = rel.release || state.release;
+        state.hype    = Number(rel.hype||0);
+        state.press   = Number(rel.press||0);
+        state.virality= Number(rel.virality||0);
+        state.listing = Number(rel.listing_pressure||rel.listing||0.1);
+        state.eventCode = EVENT[rel.event] || rel.event || 0;
+        if(rel.following && typeof rel.following==='object') state.following = rel.following;
+
+        state._bids = Array.isArray(mkt.bid_list) ? mkt.bid_list.length : 0;
+        state._asks = Array.isArray(mkt.ask_list) ? mkt.ask_list.length : 0;
+        state._price = (typeof mkt.price==='number') ? mkt.price : state._price;
+
+        // Info panel text
+        document.getElementById('artist').textContent = state.artist;
+        document.getElementById('release').textContent = state.release;
+        document.getElementById('kpi-hype').textContent = Math.round(state.hype);
+        document.getElementById('kpi-press').textContent = Math.round(state.press);
+        document.getElementById('kpi-vir').textContent = state.virality.toFixed(2);
+        document.getElementById('kpi-primary').textContent = state.primaryBand? `${state.primaryBand[0]}–${state.primaryBand[1]}` : '—';
+        document.getElementById('kpi-floor').textContent = state.floor ?? '—';
+        document.getElementById('kpi-sold').textContent = state.editions? `${state.sold}/${state.editions}` : '—';
+      } catch(e){ console.warn('poll error', e); }
+    }
+
+    // === Typography & drawing helpers ===
+const LABEL_FONT = '12px Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif';
+
+// draw a smooth rounded rect
+function roundRectPath(ctx, x, y, w, h, r){
+  const rr = Math.min(r, h/2, w/2);
+  ctx.beginPath();
+  ctx.moveTo(x+rr, y);
+  ctx.arcTo(x+w, y,   x+w, y+h, rr);
+  ctx.arcTo(x+w, y+h, x,   y+h, rr);
+  ctx.arcTo(x,   y+h, x,   y,   rr);
+  ctx.arcTo(x,   y,   x+w, y,   rr);
+  ctx.closePath();
+}
+
+// subtle glass label with crisp text
+function drawPillLabel(ctx, text, cx, cy, opts = {}){
+  const {
+    padX = 8,
+    padY = 4,
+    radius = 10,
+    bg = 'rgba(12,14,18,0.65)',
+    border = 'rgba(255,255,255,0.10)',
+    shadow = 'rgba(0,0,0,0.35)',
+    textColor = '#e5e7eb',
+    font = LABEL_FONT
+  } = opts;
+
+  ctx.save();
+  ctx.font = font;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+
+  const w = Math.ceil(ctx.measureText(text).width) + padX*2;
+  const h = 20 + (padY-4)*2;               // fixed height for consistent look
+  const x = Math.round(cx - w/2) + 0.5;    // 0.5 aligns to device pixels → sharper strokes
+  const y = Math.round(cy - h/2) + 0.5;
+
+  // glass plate
+  ctx.shadowColor = shadow;
+  ctx.shadowBlur = 6;
+  roundRectPath(ctx, x, y, w, h, radius);
+  ctx.fillStyle = bg;
+  ctx.fill();
+
+  // 1px hairline
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = border;
+  roundRectPath(ctx, x, y, w, h, radius);
+  ctx.stroke();
+
+
+  // text
+//  for (const r of REGIONS) {
+//   const cx = r.x * W, cy = r.y * H, R = Math.min(W,H)*0.26;
+//   drawPillLabel(ctx, r.label, cx, cy + R * 0.7, {
+//     bg: 'rgba(15,18,23,0.68)',
+//     border: 'rgba(255,255,255,0.10)',
+//     textColor: '#EAECEF'
+//   });
+// }
+
+
+  ctx.restore();
+}
+
+  // Mix two hex colors; returns rgba() with variable alpha
+function mixHex(hex1, hex2, t, a = 1){
+  const p = (h)=>[parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+  const [r1,g1,b1] = p(hex1), [r2,g2,b2] = p(hex2);
+  const r = Math.round(r1 + (r2 - r1)*t);
+  const g = Math.round(g1 + (g2 - g1)*t);
+  const b = Math.round(b1 + (b2 - b1)*t);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+// Optional: tiny caption under region (for secondary info)
+function drawCaption(ctx, text, x, y){
+  ctx.save();
+  ctx.font = '11px Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif';
+  ctx.fillStyle = 'rgba(209,213,219,0.9)';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'center';
+  ctx.fillText(text, Math.round(x)+0.5, Math.round(y)+0.5);
+  ctx.restore();
+}
+
+// track mouse
+// let mouse = { x: 0, y: 0 };
+// canvas.addEventListener('mousemove', (e) => {
+//   const rect = canvas.getBoundingClientRect();
+//   mouse.x = e.clientX - rect.left;
+//   mouse.y = e.clientY - rect.top;
+// });
+const mouse = { x: 0, y: 0, nx: 0, ny: 0 };
+canvas.addEventListener('mousemove', (e)=>{
+  const r = canvas.getBoundingClientRect();
+  mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top;
+  mouse.nx = (mouse.x / W) * 2 - 1;  // -1..1
+  mouse.ny = (mouse.y / H) * 2 - 1;
+});
+
+function isInsideRegion(r, mx, my) {
+  const cx = r.x * W, cy = r.y * H;
+  const R = Math.min(W, H) * 0.26 * 0.6; // inner circle radius
+  const dx = mx - cx, dy = my - cy;
+  return Math.sqrt(dx*dx + dy*dy) < R;
+}
+
+function renderRegions() {
+  for (const r of REGIONS) {
+    const cx = r.x * W, cy = r.y * H;
+    const R = Math.min(W, H) * 0.26 * 0.6;
+
+    const hovered = isInsideRegion(r, mouse.x, mouse.y);
+
+    ctx.save();
+    ctx.beginPath();
+
+    let pulse = 1.0;
+    if (hovered) {
+      // pulsing animation
+      pulse = 1.05 + Math.sin(performance.now()/200) * 0.08;
+
+      // glowing effect
+      ctx.shadowBlur = 25;
+      ctx.shadowColor = r.color;
+    }
+
+    ctx.strokeStyle = hovered ? r.color : hexToRgba(r.color, 0.4);
+    ctx.lineWidth = hovered ? 4 : 2;
+    ctx.arc(cx, cy, R * pulse, 0, Math.PI*2);
+    ctx.stroke();
+    ctx.restore();
+
+    // label text
+ctx.fillStyle = 'rgba(255,255,255,0.5)';
+ctx.font = '13px system-ui';
+ctx.textAlign = 'center';
+ctx.fillText(r.label, cx, cy + R + 16);
+ctx.shadowColor = 'rgba(0,0,0,0.4)';
+ctx.shadowBlur = 4;
+  }
+}
+
+
+
+    setInterval(poll, 1200);
+
+    // main loop
+    let last = performance.now();
+    function tick(now){
+      const dt = Math.min(0.05, (now-last)/1000);
+      last = now;
+      updatePhysics(dt);
+      render();
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    // micro-events (client autopilot)
+    function fireMicroEvent(){
+      const roll = Math.random();
+      if (roll < 0.25){ state.eventCode = EVENT.platform_boost; state.virality += 0.02 + Math.random()*0.03; }
+      else if (roll < 0.45){ state.eventCode = EVENT.collab_reveal; state.hype += 6 + Math.random()*8; }
+      else if (roll < 0.6){ state.eventCode = EVENT.critic_preview; state.press += 6 + Math.random()*6; }
+      else if (roll < 0.7){ state.eventCode = EVENT.record_sale; state.listing = Math.min(0.5, state.listing + 0.04); state.floor = (state.floor||100) + (5+Math.random()*10); }
+      else if (roll < 0.85){ state.eventCode = EVENT.teaser; state.hype += 3 + Math.random()*4; }
+      else { state.eventCode = 0; }
+      setTimeout(()=>{ state.eventCode = 0; }, 1500);
+    }
+
+    // kick first poll immediately
+    poll();
+  });
+  </script>
+
+  <!-- OG scripts (no p5/mappa on this page) -->
+  <script src="libraries/jquery-3.5.1.min.js"></script>
+  <script src="./assets/js/config.js?v=dev3"></script>
+  <script src="./assets/js/ui.js?v=dev3"></script>
+  <script src="./assets/js/market.js?v=dev3"></script>
+</body>
+</html>

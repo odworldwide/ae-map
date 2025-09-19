@@ -1,0 +1,60 @@
+/* Minimal bottom-left chat */
+
+#chatContainer{
+  position:fixed;
+  left:16px; bottom:16px;
+  width:clamp(220px, 32vw, 380px);
+  max-height:min(60vh, 520px);
+  display:grid;
+  grid-template-rows: 1fr auto;
+  gap:10px;
+  background: transparent;   /* no background */
+  border: none;              /* no border */
+  box-shadow: none;          /* no shadow */
+  pointer-events:auto;
+  z-index: 20;
+}
+
+#chat{
+  overflow:auto;
+  padding:0;
+  margin:0;
+  /* fade old messages at the top, still no UI chrome */
+  mask-image: linear-gradient(to bottom, transparent 0, black 12px, black calc(100% - 12px), transparent 100%);
+}
+
+/* Messages inherit your app’s font/color; keep it simple */
+#chat > *{
+  margin: 6px 0;
+  color: #e5e7eb;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+/* Slide-up on arrival */
+@keyframes riseIn {
+  from { transform: translateY(10px); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+.chat-rise {
+  animation: riseIn .28s ease-out both;
+}
+
+/* Inputs — minimal, no borders unless focused */
+#userChat{ display:grid; grid-template-columns: 1fr 2fr auto; gap:8px; }
+#userChat input[type="text"]{
+  height:34px; padding:0 10px; outline:none;
+  background: transparent; border: 1px solid transparent; color:#e5e7eb;
+}
+#userChat input[type="text"]:focus{ border-color: rgba(255,255,255,.25); }
+#userChat input[type="submit"]{
+  height:34px; padding:0 12px; cursor:pointer;
+  background: transparent; color:#e5e7eb; border:1px solid rgba(255,255,255,.25);
+}
+
+/* Responsive: stretch a bit on small screens */
+@media (max-width: 640px){
+  #chatContainer{ left:12px; right:12px; width:auto; bottom:12px; }
+  #userChat{ grid-template-columns: 1fr auto; }
+  #username{ display:none; }
+}

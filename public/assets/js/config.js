@@ -28,7 +28,10 @@
       userChat: "userchat",
       email: "email",
       market: "market",
+      // hurricane: "release",
       hurricane: "hurricane",
+      releaseState: "release_state" // used only by the orb page
+
     },
     colors: {
       agent: "MistyRose",
@@ -40,7 +43,7 @@
     updateIntervals: {
     chat: 1000,
     market: 2000,   // ↑ slower; OG-feel
-    map: 1000, // ↑ so the map doesn’t drive market too fast
+    hurricane: 1000, // ↑ so the map doesn’t drive market too fast
   }
   };
 
